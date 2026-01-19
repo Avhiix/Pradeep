@@ -1,0 +1,97 @@
+import { pgTable, text, serial, integer, timestamp } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+
+export const products = [
+  {
+    id: "ebooks-audio",
+    name: "ओशो की सभी ई-बुक्स और ऑडियो प्रवचन",
+    price: 240,
+    description: "ओशो की ई-बुक्स और ऑडियो प्रवचनों का पूरा संग्रह।"
+  },
+  {
+    id: "meditation",
+    name: "ऑनलाइन ध्यान (Meditation)",
+    price: 499,
+    description: "हमारे निर्देशित ऑनलाइन ध्यान सत्रों में शामिल हों।"
+  },
+  {
+    id: "broadcast",
+    name: "ओशो आश्रम ब्रॉडकास्ट ग्रुप",
+    price: 599,
+    description: "आश्रम ब्रॉडकास्ट ग्रुप तक विशेष पहुँच।"
+  },
+  {
+    id: "registration",
+    name: "ओशो आश्रम पंजीकरण और जुड़ना",
+    price: 1200,
+    description: "ओशो आश्रम में शामिल होने के लिए आधिकारिक पंजीकरण शुल्क।"
+  }
+] as const;
+
+export const orders = pgTable("orders", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  contact: text("contact").notNull(),
+  city: text("city").notNull(),
+  productId: text("product_id").notNull(),
+  amount: integer("amount").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const insertOrderSchema = createInsertSchema(orders).omit({
+  id: true,
+  createdAt: true,
+});
+
+export type Order = typeof orders.$inferSelect;
+export type InsertOrder = z.infer<typeof insertOrderSchema>;
+
+import type { Express } from "express";
+import type { Server } from "http";
+import { storage } from "./storage";
+import { api } from "@shared/routes";
+import { z } from "zod";
+
+export async function registerRoutes(
+  httpServer: Server,
+  app: Express
+): Promise<Server> {
+  app.post(api.orders.create.path, async (req, res) => {
+    try {
+      const input = api.orders.create.input.parse(req.body);
+      const order = await storage.createOrder(input);
+      res.status(201).json(order);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        return res.status(400).json({
+          message: err.errors[0].message,
+          field: err.errors[0].path.join('.'),
+        });
+      }
+      throw err;
+    }
+  });
+
+  return httpServer;
+}
+
+import { db } from "./db";
+import {
+  orders,
+  type InsertOrder,
+  type Order
+} from "@shared/schema";
+
+export interface IStorage {
+  createOrder(order: InsertOrder): Promise<Order>;
+}
+
+export class DatabaseStorage implements IStorage {
+  async createOrder(insertOrder: InsertOrder): Promise<Order> {
+    const [order] = await db.insert(orders).values(insertOrder).returning();
+    return order;
+  }
+}
+
+export const storage = new DatabaseStorage();
